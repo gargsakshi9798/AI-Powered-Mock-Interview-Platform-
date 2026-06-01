@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+@theme {
+  --shadow-soft: 0 20px 50px rgba(15, 23, 42, 0.08);
+}
+
+:root {
+  color: #0f172a;
+  background: #f8fafc;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: #f8fafc;
+}
+
+textarea {
+  resize: vertical;
+}
+
+.active-nav-link {
+  background: #eff6ff;
+  color: #2563eb;
+}

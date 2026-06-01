@@ -1,0 +1,45 @@
+# Dependencies
+node_modules/
+client/node_modules/
+server/node_modules/
+
+# Environment variables — NEVER commit these
+.env
+.env.local
+.env.production
+server/.env
+
+# Build output
+dist/
+client/dist/
+build/
+
+# Runtime data (JSON file-based stores)
+server/data/users.json
+server/data/sessions.json
+server/data/interview_sessions.json
+server/data/*.json
+
+# File uploads
+server/uploads/
+uploads/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/settings.json
+.vscode/launch.json
+*.swp
+*.swo
+
+# Misc
+.cache/
+coverage/
