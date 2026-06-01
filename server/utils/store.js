@@ -147,16 +147,20 @@ const Sessions = {
   },
 
   async findActiveByUser(userId) {
+    const now = new Date();
     if (isMongoConnected()) {
       return SessionModel().findOne({
         userId,
         status: { $in: ["NOT_STARTED", "IN_PROGRESS"] },
+        $or: [{ expiresAt: { $exists: false } }, { expiresAt: { $gt: now } }],
       });
     }
-    return json.findOne("interview_sessions", {
+    // JSON store: filter out expired sessions manually
+    const sessions = json.findAll("interview_sessions", {
       userId: String(userId),
       status: { $in: ["NOT_STARTED", "IN_PROGRESS"] },
     });
+    return sessions.find((s) => !s.expiresAt || new Date(s.expiresAt) > now) || null;
   },
 
   async findById(id) {

@@ -204,29 +204,69 @@ export default function LiveInterview() {
 
   // ── Load session on mount ──────────────────────────────────────────────────
   useEffect(() => {
+    let mounted = true; // guard against React strict mode double-invocation
+
     async function init() {
       try {
         // Case 1: resume existing session (from 409 conflict)
         const stateSessionId = location.state?.sessionId;
         if (stateSessionId) {
-          const { data } = await interviewApi.getCurrentQuestion(stateSessionId);
-          setSessionId(stateSessionId);
-          setQuestion(data.question);
-          setSessionMeta(data.session);
-          setRemaining(data.question.remainingTime);
-          setAnsweredCount(data.session.answeredCount || 0);
-          setAvgScore(data.session.averageScore || 0);
-          setLoading(false);
+          // Clear the location state so a refresh doesn't re-use the same ID
+          window.history.replaceState({}, "");
+          try {
+            const { data } = await interviewApi.getCurrentQuestion(stateSessionId);
+            if (!mounted) return;
+            setSessionId(stateSessionId);
+            setQuestion(data.question);
+            setSessionMeta(data.session);
+            setRemaining(data.question.remainingTime);
+            setAnsweredCount(data.session.answeredCount || 0);
+            setAvgScore(data.session.averageScore || 0);
+          } catch (err) {
+            if (!mounted) return;
+            const status = err.response?.data?.status;
+            // Session is done or broken — check sessionStorage for a fresh session first
+            const stored = sessionStorage.getItem("activeSession");
+            if (stored) {
+              try {
+                const parsed = JSON.parse(stored);
+                sessionStorage.removeItem("activeSession");
+                const { sessionId: sid, question: q, session: s } = parsed;
+                setSessionId(sid);
+                setQuestion(q);
+                setSessionMeta(s);
+                setRemaining(q.remainingTime ?? q.maxAllowedTime);
+                setAnsweredCount(0);
+                setAvgScore(0);
+                setLoading(false);
+                return;
+              } catch { /* fall through */ }
+            }
+            if (["COMPLETED", "TERMINATED", "EXPIRED"].includes(status)) {
+              navigate("/candidate/history", { replace: true });
+              return;
+            }
+            navigate("/candidate/interview/new", { replace: true });
+            return;
+          }
+          if (mounted) setLoading(false);
           return;
         }
 
         // Case 2: fresh session from sessionStorage
         const stored = sessionStorage.getItem("activeSession");
-        if (!stored) { navigate("/candidate/interview/new"); return; }
+        if (!stored) { navigate("/candidate/interview/new", { replace: true }); return; }
 
-        const { sessionId: sid, question: q, session: s } = JSON.parse(stored);
+        let parsed;
+        try { parsed = JSON.parse(stored); }
+        catch { navigate("/candidate/interview/new", { replace: true }); return; }
+
+        // Only remove AFTER we've successfully parsed and are about to use it
         sessionStorage.removeItem("activeSession");
 
+        const { sessionId: sid, question: q, session: s } = parsed;
+
+        if (!mounted) return;
         setSessionId(sid);
         setQuestion(q);
         setSessionMeta(s);
@@ -234,12 +274,15 @@ export default function LiveInterview() {
         setAnsweredCount(0);
         setAvgScore(0);
       } catch (err) {
+        if (!mounted) return;
         setError(err.response?.data?.message || "Failed to load interview. Please try again.");
       } finally {
-        setLoading(false);
+        if (mounted) setLoading(false);
       }
     }
     init();
+
+    return () => { mounted = false; };
   }, [navigate, location.state]);
 
   // ── Submit answer ──────────────────────────────────────────────────────────
@@ -414,7 +457,23 @@ export default function LiveInterview() {
     );
   }
 
-  if (!question) return null;
+  if (!question) {
+    return (
+      <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4">
+        <div className="rounded-2xl bg-amber-50 p-5">
+          <AlertCircle size={32} className="text-amber-500" />
+        </div>
+        <p className="text-sm font-semibold text-slate-700">No active interview session found.</p>
+        <p className="text-xs text-slate-400">Please start a new interview from the setup page.</p>
+        <button
+          onClick={() => navigate("/candidate/interview/new")}
+          className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
+        >
+          Start New Interview
+        </button>
+      </div>
+    );
+  }
 
   const totalQ = question.totalQuestions || 6;
 

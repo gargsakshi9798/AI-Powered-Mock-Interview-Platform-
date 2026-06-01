@@ -27,6 +27,8 @@ const GEN_CONFIG = {
 };
 
 // ─── HTTP helper ──────────────────────────────────────────────────────────────
+const REQUEST_TIMEOUT_MS = 15000; // 15 seconds — Gemini should respond well within this
+
 function httpsPost(url, body) {
   return new Promise((resolve, reject) => {
     const data   = JSON.stringify(body);
@@ -37,6 +39,7 @@ function httpsPost(url, body) {
         hostname: urlObj.hostname,
         path:     urlObj.pathname + urlObj.search,
         method:   "POST",
+        timeout:  REQUEST_TIMEOUT_MS,
         headers:  {
           "Content-Type":   "application/json",
           "Content-Length": Buffer.byteLength(data),
@@ -51,6 +54,9 @@ function httpsPost(url, body) {
         });
       }
     );
+    req.on("timeout", () => {
+      req.destroy(new Error(`Gemini request timed out after ${REQUEST_TIMEOUT_MS / 1000}s`));
+    });
     req.on("error", reject);
     req.write(data);
     req.end();

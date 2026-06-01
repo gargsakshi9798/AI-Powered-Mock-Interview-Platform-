@@ -56,14 +56,34 @@ async function startInterview(req, res, next) {
       return res.status(400).json({ success: false, message: "Resume and job description are required." });
     }
 
-    // One active session per candidate
+    // One active session per candidate — auto-terminate any existing session
     const active = await Sessions.findActiveByUser(userId(req.user));
     if (active) {
-      return res.status(409).json({
-        success:   false,
-        message:   "You already have an active interview session.",
-        sessionId: String(active._id || active.id),
-      });
+      const isExpired = active.expiresAt && new Date() > new Date(active.expiresAt);
+      const isBroken  = !active.questions || active.questions.length === 0;
+
+      // Generate a report for sessions that have answers before terminating
+      if (!isExpired && !isBroken && active.answers?.length > 0) {
+        try {
+          const reportInput = {
+            candidateName: active.userName,
+            analysis:      active.analysis,
+            answers: active.answers.map((a, i) => ({
+              question:   { question: active.questions[i]?.text || "", type: active.questions[i]?.type, skill: active.questions[i]?.skill },
+              answer:     a.answerText,
+              evaluation: { totalScore: a.scores.total, parameterScores: a.parameterScores, shortFeedback: a.shortFeedback },
+            })),
+          };
+          active.report = await generateReport(reportInput, false);
+        } catch {
+          // Report generation failed — terminate without report
+        }
+      }
+
+      active.status  = isExpired ? "EXPIRED" : "TERMINATED";
+      active.endTime = new Date().toISOString();
+      await Sessions.save(active);
+      // Fall through to create new session
     }
 
     const analysis        = analyzeResumeAndJD(resume, jobDescription);
@@ -71,28 +91,8 @@ async function startInterview(req, res, next) {
     const now             = new Date();
     const expiresAt       = new Date(now.getTime() + SESSION_EXPIRY_HOURS * 60 * 60 * 1000);
 
-    // Create session
-    const session = await Sessions.create({
-      userId:      userId(req.user),
-      userName:    req.user.name,
-      resumeText:  resume,
-      jobDescription,
-      targetRole:  targetRole || "Software Engineer",
-      analysis,
-      status:      "IN_PROGRESS",
-      currentQuestionIndex: 0,
-      currentDifficulty:    startDifficulty,
-      averageScore:         0,
-      interviewerMood:      "Neutral",
-      startTime:   now.toISOString(),
-      expiresAt:   expiresAt.toISOString(),
-      endTime:     null,
-      questions:   [],
-      answers:     [],
-      report:      null,
-    });
-
-    // Generate first question via Gemini (backend only — never frontend)
+    // Generate first question BEFORE creating the session so we never
+    // leave an IN_PROGRESS session with no questions if Gemini fails.
     const qData = await createQuestion({
       analysis,
       currentQuestionIndex: 0,
@@ -116,8 +116,26 @@ async function startInterview(req, res, next) {
       aiGenerated:       qData.aiGenerated || false,
     };
 
-    session.questions = [firstQuestion];
-    await Sessions.save(session);
+    // Create session with the first question already included
+    const session = await Sessions.create({
+      userId:      userId(req.user),
+      userName:    req.user.name,
+      resumeText:  resume,
+      jobDescription,
+      targetRole:  targetRole || "Software Engineer",
+      analysis,
+      status:      "IN_PROGRESS",
+      currentQuestionIndex: 0,
+      currentDifficulty:    startDifficulty,
+      averageScore:         0,
+      interviewerMood:      "Neutral",
+      startTime:   now.toISOString(),
+      expiresAt:   expiresAt.toISOString(),
+      endTime:     null,
+      questions:   [firstQuestion],
+      answers:     [],
+      report:      null,
+    });
 
     const sessionId = String(session._id || session.id);
 
@@ -166,7 +184,7 @@ async function getCurrentQuestion(req, res, next) {
 
     const idx      = session.currentQuestionIndex;
     const question = session.questions[idx];
-    if (!question) return res.status(404).json({ success: false, message: "No current question." });
+    if (!question) return res.status(500).json({ success: false, message: "Session has no current question. Please start a new interview." });
 
     const elapsed   = Math.floor((Date.now() - new Date(question.questionStartTime).getTime()) / 1000);
     const remaining = Math.max(0, question.maxAllowedTime - elapsed);

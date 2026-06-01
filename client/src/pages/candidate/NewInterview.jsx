@@ -4,10 +4,9 @@ import {
   FileText, Briefcase, ChevronRight,
   Lightbulb, Clock, Target, Zap, AlertCircle,
   Loader2, Sparkles, CheckCircle2,
-  X, RefreshCw, FileUp,
+  X, RefreshCw, FileUp, PlayCircle, Trash2,
 } from "lucide-react";
 import { interviewApi, parseApi } from "../../services/api";
-import { useAuth } from "../../context/AuthContext";
 
 // ─── Sample data ──────────────────────────────────────────────────────────────
 const SAMPLE_RESUME = `Rohit Sharma
@@ -55,7 +54,6 @@ const ACCEPTED = ".txt,.pdf,.doc,.docx";
 // ─── Component ────────────────────────────────────────────────────────────────
 export default function NewInterview() {
   const navigate = useNavigate();
-  const { user } = useAuth();
 
   const resumeFileRef = useRef(null);
 
@@ -66,6 +64,7 @@ export default function NewInterview() {
   const [loading,     setLoading]     = useState(false);
   const [apiError,    setApiError]    = useState("");
   const [usingSample, setUsingSample] = useState(false);
+  const [activeSessionId, setActiveSessionId] = useState(null); // for 409 resume modal
 
   // Gemini parse states
   const [resumeParsing, setResumeParsing] = useState(false);
@@ -199,47 +198,126 @@ export default function NewInterview() {
   }
 
   // ── Start interview ───────────────────────────────────────────────────────────
-  async function handleSubmit(e) {
-    e.preventDefault();
-    const fieldErrors = validate();
-    if (Object.keys(fieldErrors).length) { setErrors(fieldErrors); return; }
-
+  async function startSession(resumeText, jdText, role) {
     setLoading(true);
     setApiError("");
-
+    let navigated = false;
     try {
       const { data } = await interviewApi.start({
-        resume,
-        jobDescription: jd,
-        targetRole:     targetRole.trim() || "Software Engineer",
+        resume:         resumeText,
+        jobDescription: jdText,
+        targetRole:     role.trim() || "Software Engineer",
       });
 
+      sessionStorage.removeItem("activeSession"); // clear any stale data first
       sessionStorage.setItem("activeSession", JSON.stringify({
         sessionId: data.sessionId,
         question:  data.question,
         session:   data.session,
       }));
 
-      navigate("/candidate/interview/live");
+      navigated = true;
+      navigate("/candidate/interview/live", { replace: true });
     } catch (err) {
-      const msg = err.response?.data?.message || "Failed to start interview. Is the server running?";
-      if (err.response?.status === 409) {
-        const sid = err.response.data.sessionId;
-        if (sid && window.confirm("You have an active session. Resume it?")) {
-          navigate("/candidate/interview/live", { state: { sessionId: sid } });
-          return;
+      const status = err.response?.status;
+      const msg    = err.response?.data?.message || "Failed to start interview. Is the server running?";
+      if (status === 409) {
+        const sid = err.response?.data?.sessionId;
+        if (sid) {
+          setActiveSessionId(sid);
+          return; // loading cleared in finally
         }
       }
       setApiError(msg);
     } finally {
-      setLoading(false);
+      if (!navigated) setLoading(false);
     }
+  }
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    const fieldErrors = validate();
+    if (Object.keys(fieldErrors).length) { setErrors(fieldErrors); return; }
+    await startSession(resume, jd, targetRole);
+  }
+
+  function handleResumeSession() {
+    navigate("/candidate/interview/live", { state: { sessionId: activeSessionId } });
+  }
+
+  async function handleStartFresh() {
+    setLoading(true);
+    setApiError("");
+    try {
+      await interviewApi.endInterview(activeSessionId);
+    } catch (err) {
+      if (!err.response) {
+        setApiError("Cannot reach the server. Make sure the backend is running on port 5000.");
+        setLoading(false);
+        return;
+      }
+      // Non-network error (e.g. 404 session already gone) — still proceed
+    }
+    setActiveSessionId(null);
+    await startSession(resume, jd, targetRole);
   }
 
   const wordCount = (s) => s.trim().split(/\s+/).filter(Boolean).length;
 
   return (
     <div className="space-y-6">
+
+      {/* ── Active Session Modal ─────────────────────────────────────── */}
+      {activeSessionId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm px-4">
+          <div className="w-full max-w-md rounded-2xl border border-amber-200 bg-white p-6 shadow-2xl">
+            {/* Header */}
+            <div className="mb-4 flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100">
+                <AlertCircle size={20} className="text-amber-600" />
+              </div>
+              <div>
+                <h3 className="font-black text-slate-900">Active Session Found</h3>
+                <p className="text-xs text-slate-500">You have an interview already in progress</p>
+              </div>
+            </div>
+
+            <p className="mb-5 text-sm text-slate-600 leading-relaxed">
+              Resume your existing session to continue where you left off, or discard it and start a
+              fresh interview with your new resume and JD.
+            </p>
+
+            <div className="flex flex-col gap-3">
+              <button
+                type="button"
+                onClick={handleResumeSession}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-3 text-sm font-semibold text-white transition hover:bg-amber-600"
+              >
+                <PlayCircle size={16} /> Resume Interview
+              </button>
+              <button
+                type="button"
+                onClick={handleStartFresh}
+                disabled={loading}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-600 transition hover:bg-red-100 disabled:opacity-60"
+              >
+                {loading
+                  ? <><Loader2 size={14} className="animate-spin" /> Ending session…</>
+                  : <><Trash2 size={14} /> Discard &amp; Start Fresh</>
+                }
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveSessionId(null)}
+                disabled={loading}
+                className="text-xs text-slate-400 hover:text-slate-600 transition disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Header ──────────────────────────────────────────────────────── */}
       <div>

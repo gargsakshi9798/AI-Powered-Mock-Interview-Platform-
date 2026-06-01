@@ -7,6 +7,7 @@ const helmet         = require("helmet");
 const cors           = require("cors");
 const { connectDB }  = require("./utils/db");
 const { seedAdmin }  = require("./utils/seedAdmin");
+const { cleanupStaleSessions } = require("./utils/cleanupSessions");
 const errorHandler   = require("./middleware/errorHandler");
 const { generalLimiter } = require("./middleware/rateLimiter");
 
@@ -17,6 +18,15 @@ const practiceRoutes  = require("./routes/practiceRoutes");
 const parseRoutes     = require("./routes/parseRoutes");
 
 const app = express();
+
+// ─── Prevent unhandled rejections / exceptions from killing the process ───────
+process.on("unhandledRejection", (reason) => {
+  console.error("[UNHANDLED REJECTION]", reason);
+});
+process.on("uncaughtException", (err) => {
+  console.error("[UNCAUGHT EXCEPTION]", err.message);
+  // Don't exit — keep the server alive
+});
 
 // ─── Security middleware ──────────────────────────────────────────────────────
 app.use(helmet());
@@ -60,6 +70,7 @@ async function start() {
   try {
     await connectDB();
     await seedAdmin();
+    await cleanupStaleSessions();
     app.listen(PORT, () => {
       console.log(`\n✅ InterviewIQ server running on port ${PORT}`);
       console.log(`   Admin → ${process.env.ADMIN_EMAIL} / ${process.env.ADMIN_PASSWORD}`);
